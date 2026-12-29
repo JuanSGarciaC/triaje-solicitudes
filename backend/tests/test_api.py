@@ -222,3 +222,19 @@ def test_avisos_simulados_y_enviados_con_firma(client, monkeypatch):
     assert last["delivery"] == "enviado" and last["kind"] == "en_curso" and "la atiende Bea" in last["message"]
     expected = "sha256=" + hmac.new(b"s3creto", sent["body"], hashlib.sha256).hexdigest()
     assert sent["headers"]["X-Sello-Signature"] == expected == last["signature"]
+
+
+def test_clave_repetida_en_carrera_no_envia_aviso(client, monkeypatch):
+    """Dos envíos a la vez con la misma clave: el que pierde no avisa de una solicitud que no se guarda."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    from app import main
+
+    sent = []
+    monkeypatch.setattr(main, "notify", lambda item, kind, message: sent.append(item.id))
+    with main.SessionLocal() as db:
+        main.store(db, "Impresora", "No imprime nada desde ayer.", "Ana", key="carrera-1")
+    with main.SessionLocal() as db, pytest.raises(IntegrityError):
+        main.store(db, "Impresora", "No imprime nada desde ayer.", "Ana", key="carrera-1")
+    assert len(sent) == 1

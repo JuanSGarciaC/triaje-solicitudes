@@ -197,7 +197,7 @@ El reporte incluye exactitud de categoría y prioridad, matriz de confusión y l
 
 | Qué | Cómo | Resultado (2026-11-21, local) |
 |---|---|---|
-| Unitarias e integración de la API (modo demo, migraciones 0001-0005, avisos firmados, plazos, tablero) | `pytest` en `backend/` | 39 pasan |
+| Unitarias e integración de la API (modo demo, migraciones 0001-0005, avisos firmados, plazos, tablero) | `pytest` en `backend/` | 47 pasan |
 | E2E en navegador | `uv run --with pytest --with playwright pytest e2e` | 5 pasan |
 | Linter | `ruff check` | sin hallazgos |
 | Compilación del panel | `npm run build` (incluye `tsc`) | sin errores |
