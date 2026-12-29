@@ -65,12 +65,12 @@ def store(
     item.log("received", requester)
     apply(item, result or classifier.classify(subject, body), classifier.version)
     db.add(item)
-    if announce:
-        db.flush()
-        notify(item, "triage", triage_message(item))
     if key:  # misma transacción: o quedan la solicitud y su clave, o ninguna
         db.flush()
         db.add(IdempotencyKey(key=key, request_id=item.id))
+    if announce:
+        db.flush()  # antes del aviso: si la clave ya existe falla aquí y no sale un aviso de algo que no se guarda
+        notify(item, "triage", triage_message(item))
     db.commit()
     db.refresh(item)
     return item
