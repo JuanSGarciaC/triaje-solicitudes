@@ -2,11 +2,10 @@
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal, Protocol, get_args
-
-import time
 
 import httpx
 
@@ -151,11 +150,16 @@ class GeminiClassifier:
     def __init__(self, api_key: str, model: str, client: httpx.Client | None = None, sleep=time.sleep):
         self._sleep = sleep
         self.last_error: str | None = None  # None | "api" | "invalida" (salida del modelo no válida)
-        self.quota_exhausted = False  # True si Google dice que la cuota tardará más de 60 s en volver
+        self._quota_back_at = 0.0  # reloj monótono: hasta entonces no se llama a Google
         self._key = api_key
         self._model = model
         self._http = client or httpx.Client(timeout=30.0)
         self.version = f"gemini:{model}"
+
+    @property
+    def quota_exhausted(self) -> bool:
+        """True mientras dure la espera que pidió Google (más de 60 s); después se vuelve a intentar."""
+        return time.monotonic() < self._quota_back_at
 
     def classify(self, subject: str, body: str) -> Classification:
         payload = {
@@ -171,8 +175,8 @@ class GeminiClassifier:
         for attempt in range(len(waits) + 1):
             try:
                 r = self._http.post(self.URL.format(model=self._model), json=payload, headers={"x-goog-api-key": self._key})
-                if r.status_code == 429 and _retry_seconds(r.text) > 60:
-                    self.quota_exhausted = True
+                if r.status_code == 429 and (wait := _retry_seconds(r.text)) > 60:
+                    self._quota_back_at = time.monotonic() + wait
                     self.last_error = "api"
                     log.error("Cuota de Gemini agotada: %s", r.text[:300])
                     return fallback(subject)

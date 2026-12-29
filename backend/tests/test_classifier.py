@@ -76,6 +76,24 @@ def test_gemini_stops_when_quota_exhausted():
     assert calls["n"] == 1
 
 
+def test_gemini_vuelve_a_intentar_cuando_pasa_la_espera_de_cuota(monkeypatch):
+    now = {"t": 1000.0}
+    monkeypatch.setattr("app.classifier.time.monotonic", lambda: now["t"])
+    calls = {"n": 0}
+
+    def handler(req: httpx.Request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, json={"error": {"message": "Please retry in 1h0m0s."}})
+        txt = '{"category":"hardware","priority":"baja","confidence":0.9}'
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": txt}]}}]})
+
+    c = _gemini(handler)
+    assert c.classify("a", "b").failed and c.quota_exhausted
+    now["t"] += 3601
+    assert not c.quota_exhausted and c.classify("a", "b").category == "hardware"
+
+
 @pytest.mark.parametrize("subject,body", [
     ("Ransomware en equipo de gerencia", "La pantalla dice que cifraron los archivos y piden un rescate."),
     ("Laptop robada", "Me robaron la laptop de la oficina del auto."),
