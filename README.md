@@ -40,7 +40,7 @@ Se despliega con el blueprint [`render.yaml`](render.yaml) (`DEMO_MODE=true`) y 
 | **Vencimientos** | Atender primero lo urgente | Plazo por prioridad (alta 4 h, media 24 h, baja 72 h), sello VENCIDA y la cola ordenada por urgencia |
 | **Tablero por equipo** | El trabajo sigue después del triaje | Por revisar / Abierta / En curso / Resuelta, ruteo de categoría a equipo, Tomar y Resolver |
 | **Recorrido «Ver en 60 s»** | Entenderlo sin leer nada | Seis pasos sobre la interfaz real |
-| **Métricas de la mesa** | Ver carga y calidad | Carga por equipo, tiempos, resueltas en plazo, corrección humana por semana y CSV de revisiones |
+| **Métricas de la mesa** | Ver carga y calidad | Carga por equipo, tiempos, resueltas en plazo, corrección humana por semana y CSV de revisiones (los textos que Excel tomaría por fórmula salen con `'` delante) |
 | **Avisos firmados** | Que quien pidió ayuda se entere | Webhook con firma HMAC-SHA256 en cada cambio de estado; en la demo, simulado y visible en la campana |
 | **Respuesta sugerida** | La primera respuesta, sin reescribirla | Plantilla fija por categoría con el número, el equipo y el plazo, lista para copiar |
 
@@ -197,7 +197,7 @@ El reporte incluye exactitud de categoría y prioridad, matriz de confusión y l
 
 | Qué | Cómo | Resultado (2026-11-21, local) |
 |---|---|---|
-| Unitarias e integración de la API (modo demo, migraciones 0001-0005, avisos firmados, plazos, tablero) | `pytest` en `backend/` | 47 pasan |
+| Unitarias e integración de la API (modo demo, migraciones 0001-0005, avisos firmados, plazos, tablero) | `pytest` en `backend/` | 51 pasan (2026-12-29) |
 | E2E en navegador | `uv run --with pytest --with playwright pytest e2e` | 5 pasan |
 | Linter | `ruff check` | sin hallazgos |
 | Compilación del panel | `npm run build` (incluye `tsc`) | sin errores |
