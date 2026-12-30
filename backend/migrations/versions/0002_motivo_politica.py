@@ -21,7 +21,7 @@ def upgrade() -> None:
     # Filas anteriores: el respaldo se reconoce por su texto fijo y confianza 0 (ver classifier.fallback).
     # El motivo y el umbral de entonces no se guardaron: quedan vacíos en vez de inventarlos.
     op.execute(
-        "UPDATE requests SET classifier_failed = 1 "
+        "UPDATE requests SET classifier_failed = TRUE "
         "WHERE pred_confidence = 0 AND pred_reasoning LIKE 'El clasificador falló%'"
     )
 

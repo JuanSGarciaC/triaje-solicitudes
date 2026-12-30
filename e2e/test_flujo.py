@@ -7,6 +7,7 @@ En local usa un navegador instalado con BROWSER_CHANNEL=msedge; en el CI, el Chr
 """
 import os
 import re
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import Page, expect, sync_playwright
@@ -206,3 +207,18 @@ def test_cerrar_los_avisos_con_su_boton_los_da_por_vistos(page: Page, api):
     expect(page.get_by_text("Aviso de prueba")).to_be_visible()
     boton.click()
     expect(boton).to_have_text("Avisos")
+
+
+def test_la_bandeja_llega_mas_alla_de_las_200_primeras(page: Page, api):
+    """La API da 200 por página; la antigua quedaba fuera de la bandeja, la cola de revisión y el tablero."""
+    todas = [ticket(n) for n in range(1250, 1000, -1)]
+
+    def pagina(route) -> list:
+        q = parse_qs(urlsplit(route.request.url).query)
+        desde = int(q["offset"][0])
+        return todas[desde : desde + int(q["limit"][0])]
+
+    api(r"/api/requests\?", pagina)
+    page.goto(BASE)
+    expect(page.locator(".rows li")).to_have_count(250)
+    expect(page.locator(".rows")).to_contain_text("Caso 1001")
