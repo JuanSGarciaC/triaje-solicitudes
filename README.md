@@ -29,7 +29,7 @@ Límites de la demo:
 - Los avisos son simulados (no salen del servidor) y las semanas anteriores de Métricas son datos sembrados de ejemplo.
 - Hosting gratuito: se duerme tras 15 minutos sin visitas, el primer acceso tarda cerca de un minuto y los datos vuelven a los de ejemplo.
 
-Se despliega con el blueprint [`render.yaml`](render.yaml) (`DEMO_MODE=true`).
+Se despliega con el blueprint [`render.yaml`](render.yaml) (`DEMO_MODE=true`) y a mano (`autoDeploy: false`): en el panel de Render, *Manual Deploy → Deploy latest commit*. Para saber qué versión corre, compara el campo `commit` de [`/api/health`](https://triaje-solicitudes-demo.onrender.com/api/health) con `git rev-parse origin/main`; si no aparece, la versión desplegada es anterior a este campo.
 
 ## Las 8 funciones
 

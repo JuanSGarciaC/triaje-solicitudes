@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     # Sin URL, o en la demo pública, se registran como «simulado» y no salen del servidor.
     notify_url: str = ""
     notify_secret: str = ""
+    render_git_commit: str = ""  # commit desplegado; lo pone Render, vacío en local
     static_dir: str = "../frontend/dist"  # panel compilado; si no existe, la API no lo sirve
 
 

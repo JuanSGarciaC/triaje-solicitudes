@@ -2,8 +2,14 @@ def _create(client, subject, body, requester="Ana Pérez"):
     return client.post("/api/requests", json={"subject": subject, "body": body, "requester": requester})
 
 
-def test_health(client):
-    assert client.get("/api/health").json() == {"status": "ok"}
+def test_health(client, monkeypatch):
+    from app import main
+    from app.config import Settings
+
+    assert client.get("/api/health").json() == {"status": "ok"}  # en local no hay commit
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "abc123")  # así lo entrega Render
+    monkeypatch.setattr(main, "settings", Settings())
+    assert client.get("/api/health").json() == {"status": "ok", "commit": "abc123"}
 
 
 def test_confident_request_is_auto_approved(client):
@@ -49,6 +55,8 @@ def test_panel_routes_fall_back_to_index_but_api_does_not(client):
     assert client.get("/api/no-existe").status_code == 404
     assert client.get("/api").status_code == 404
     assert client.head("/").status_code == 200
+    for page in ("/", "/como-funciona"):  # tras un despliegue no se queda la versión anterior
+        assert client.get(page).headers["Cache-Control"] == "no-cache"
 
 
 def test_como_funciona_es_html_estatico_y_no_lo_tapa_el_panel(client):
