@@ -18,7 +18,7 @@ export default function Review({ config, onChange }: { config: AppConfig; onChan
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [stamp, setStamp] = useState<string | null>(null);
+  const [stamp, setStamp] = useState<{ id: number; text: string } | null>(null);
 
   // La cola se atiende por urgencia: primero lo vencido, luego lo que vence antes.
   const all = [...(queue.data ?? [])].sort((a, b) => a.due_at.localeCompare(b.due_at));
@@ -34,22 +34,23 @@ export default function Review({ config, onChange }: { config: AppConfig; onChan
       setNote("");
       setError(null);
     }
-  }, [selected?.id]);
+  }, [selected?.id, selected?.pred_category, selected?.pred_priority]); // también al reclasificarla
 
   const changed = selected && (category !== selected.pred_category || priority !== selected.pred_priority);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!selected) return;
+    const id = selected.id; // mientras cae el sello se puede elegir otra
     setBusy(true);
     setError(null);
     try {
-      await api.review(selected.id, { category, priority, reviewer: config.demo ? "Visitante" : reviewer, note: note || undefined });
+      await api.review(id, { category, priority, reviewer: config.demo ? "Visitante" : reviewer, note: note || undefined });
       // El sello cae sobre el tique antes de que salga de la cola (sin animación con reduced-motion).
-      setStamp(changed ? "Corregida" : "Revisada");
+      setStamp({ id, text: changed ? "Corregida" : "Revisada" });
       await new Promise((ok) => setTimeout(ok, matchMedia("(prefers-reduced-motion: reduce)").matches ? 400 : 900));
       setStamp(null);
-      setSelectedId(null);
+      setSelectedId((current) => (current === id ? null : current));
       queue.reload();
       onChange();
     } catch (err) {
@@ -134,10 +135,10 @@ export default function Review({ config, onChange }: { config: AppConfig; onChan
                 </p>
               </div>
               <div className="sheet-stamps">
-                {selected.overdue && !stamp && <span className="stamp stamp-late">Vencida</span>}
-                {stamp && (
+                {selected.overdue && stamp?.id !== selected.id && <span className="stamp stamp-late">Vencida</span>}
+                {stamp?.id === selected.id && (
                   <span className="stamp stamp-drop" role="status">
-                    {stamp}
+                    {stamp.text}
                   </span>
                 )}
               </div>
@@ -215,7 +216,7 @@ export default function Review({ config, onChange }: { config: AppConfig; onChan
             <SuggestedReply item={selected} />
 
             <h4>Historial</h4>
-            <Timeline id={selected.id} />
+            <Timeline key={selected.id} id={selected.id} refresh={selected} />
           </section>
         </div>
       )}

@@ -32,12 +32,12 @@ export default function Board({ config, onChange }: { config: AppConfig; onChang
     setError(null);
     try {
       await api.work(r.id, action, actor);
-      list.reload();
-      onChange();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(null);
+      list.reload(); // también si falló: quizá otra persona la tomó antes
+      onChange();
     }
   }
 
