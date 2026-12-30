@@ -167,7 +167,8 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    commit = settings.render_git_commit
+    return {"status": "ok", **({"commit": commit} if commit else {})}
 
 
 @app.get("/api/config", response_model=ConfigOut)
@@ -473,7 +474,8 @@ LANDING = Path(__file__).parent / "landing"
 def landing():
     # Sigue siendo HTML estático: solo se rellena la marca, sin plantillas ni JS.
     html = (LANDING / "index.html").read_text(encoding="utf-8")
-    return HTMLResponse(html.replace("{{MARCA}}", settings.brand_name).replace("{{LEMA}}", settings.brand_tagline))
+    return HTMLResponse(html.replace("{{MARCA}}", settings.brand_name).replace("{{LEMA}}", settings.brand_tagline),
+                        headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/como-funciona", StaticFiles(directory=LANDING), name="landing")
@@ -488,4 +490,5 @@ if (STATIC / "index.html").is_file():
     def panel(path: str):
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404, detail="No existe.")
-        return FileResponse(STATIC / "index.html")
+        # Sin Cache-Control el navegador puede seguir días con el panel anterior tras un despliegue.
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
