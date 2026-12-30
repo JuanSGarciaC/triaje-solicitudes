@@ -44,6 +44,11 @@ def test_validation_errors(client):
     assert client.get("/api/requests?status=otro").status_code == 422
 
 
+def test_cuerpo_enorme_se_corta_pero_el_mas_largo_valido_pasa(client):
+    assert _create(client, "Asunto", "x" * 70_000).status_code == 413
+    assert _create(client, "😀" * 200, "😀" * 4000).status_code == 201  # 12 bytes por carácter al escaparlo
+
+
 def test_config_endpoint(client):
     cfg = client.get("/api/config").json()
     assert "acceso_cuentas" in cfg["categories"] and cfg["confidence_threshold"] == 0.75
