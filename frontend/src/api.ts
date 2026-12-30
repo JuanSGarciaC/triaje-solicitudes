@@ -11,13 +11,22 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+const PAGE = 200; // el máximo que admite la API
+
 export const api = {
   config: () => http<AppConfig>("/config"),
   metrics: () => http<Metrics>("/metrics"),
   desk: () => http<Desk>("/metrics/desk"),
   notifications: () => http<Notice[]>("/notifications"),
-  // shortcut: una sola página de 200 (el máximo de la API); paginar si la bandeja crece más.
-  listRequests: (status?: Status) => http<RequestItem[]>(`/requests?limit=200${status ? `&status=${status}` : ""}`),
+  // shortcut: el panel cuenta y filtra en el navegador, así que baja todas las páginas; con miles de solicitudes, filtrar en la API.
+  listRequests: async (status?: Status) => {
+    const byId = new Map<number, RequestItem>(); // si entra una nueva entre páginas, la última de una se repite en la siguiente
+    for (let offset = 0; ; offset += PAGE) {
+      const page = await http<RequestItem[]>(`/requests?limit=${PAGE}&offset=${offset}${status ? `&status=${status}` : ""}`);
+      page.forEach((r) => byId.set(r.id, r));
+      if (page.length < PAGE) return [...byId.values()];
+    }
+  },
   evalReports: () => http<EvalReport[]>("/eval"),
   createRequest: (data: NewRequest) => http<RequestItem>("/requests", { method: "POST", body: JSON.stringify(data) }),
   preview: (body: string) => http<Preview>("/classify/preview", { method: "POST", body: JSON.stringify({ body }) }),
