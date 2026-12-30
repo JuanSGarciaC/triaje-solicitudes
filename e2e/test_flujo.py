@@ -100,3 +100,109 @@ def test_prueba_tu_solicitud_sella_sin_guardar(page: Page):
     expect(ticket).to_contain_text("Prioridad alta: siempre la revisa una persona")
     expect(ticket.locator(".stamp")).to_have_text("Por revisar")
     assert total() == recibidas  # no se guardó
+
+
+# ---------- Carreras y fallos: la prueba controla las respuestas de la API ----------
+def ticket(rid: int, **cambios) -> dict:
+    return {
+        "id": rid, "subject": f"Caso {rid}", "body": "Texto de la solicitud.", "requester": "Ana", "created_at": "2026-01-01T10:00:00",
+        "status": "needs_review", "pred_category": "otro", "pred_priority": "media", "pred_summary": "", "pred_confidence": 0.0,
+        "pred_reasoning": "", "classifier_version": "mock-keywords-v2", "classifier_failed": True, "policy_reason": "model_failed",
+        "policy_threshold": 0.75, "final_category": None, "final_priority": None, "reviewer": None, "review_note": None,
+        "reviewed_at": None, "due_at": f"2026-01-02T10:00:{rid % 60:02d}+00:00", "overdue": True, "work_state": "abierta",
+        "team": "Mesa general", "assignee": None, "resolved_at": None, **cambios,
+    }
+
+
+@pytest.fixture()
+def api(page: Page):
+    """api(patrón, función): sustituye una ruta de la API; `función` recibe la ruta y devuelve el JSON (None = ya respondió)."""
+    def mock(pattern: str, answer) -> None:
+        def handle(route):
+            data = answer(route)
+            if data is not None:
+                route.fulfill(json=data)
+        page.route(re.compile(pattern), handle)
+
+    page.goto("about:blank")
+    yield mock
+    page.unroute_all(behavior="ignoreErrors")
+
+
+def evento(actor: str) -> list[dict]:
+    return [{"at": "2026-01-01T10:00:00", "kind": "received", "actor": actor, "detail": {}}]
+
+
+def test_el_historial_es_el_de_la_solicitud_elegida(page: Page, api):
+    retenidas = []
+    api(r"/api/requests\?", lambda r: [ticket(901), ticket(902)])
+    api(r"/api/requests/901/events", lambda r: retenidas.append(r))
+    api(r"/api/requests/902/events", lambda r: evento("Persona B"))
+    page.goto(f"{BASE}/revision")
+    page.get_by_role("button", name=re.compile("Caso 902")).click()
+    historial = page.locator(".timeline")
+    expect(historial).to_contain_text("Persona B")
+    for r in retenidas:  # la respuesta lenta de la primera llega después
+        r.fulfill(json=evento("Persona A"))
+    page.wait_for_timeout(300)
+    expect(historial).to_contain_text("Persona B")
+
+
+def test_reclasificar_actualiza_el_formulario_y_el_historial(page: Page, api):
+    hecho = []
+    nueva = dict(pred_category="software", pred_priority="alta", pred_confidence=0.9, classifier_failed=False, policy_reason="sensitive_priority")
+    api(r"/api/requests\?", lambda r: [ticket(901, **(nueva if hecho else {}))])
+    api(r"/api/requests/901/events", lambda r: evento("Después" if hecho else "Antes"))
+    api(r"/api/requests/901/reclassify", lambda r: hecho.append(1) or ticket(901, **nueva))
+    page.goto(f"{BASE}/revision")
+    page.get_by_role("button", name="Reclasificar").click()
+    expect(page.get_by_label("Categoría")).to_have_value("software")
+    expect(page.get_by_label("Prioridad")).to_have_value("alta")
+    # Confirmar es confirmar: antes quedaba la clasificación de respaldo y se guardaba como corrección.
+    expect(page.get_by_role("button", name="Confirmar clasificación")).to_be_visible()
+    expect(page.locator(".timeline")).to_contain_text("Después")
+
+
+def test_el_sello_cae_solo_en_la_solicitud_revisada(page: Page, api):
+    api(r"/api/requests\?", lambda r: [ticket(901), ticket(902), ticket(903)])
+    api(r"/api/requests/\d+/events", lambda r: evento("Ana"))
+    api(r"/api/requests/901/review", lambda r: ticket(901, status="reviewed"))
+    page.goto(f"{BASE}/revision")
+    page.get_by_label("Tu nombre").fill("Bea")
+    page.get_by_role("button", name="Confirmar clasificación").click()
+    expect(page.locator(".stamp-drop")).to_be_visible()
+    page.get_by_role("button", name=re.compile("Caso 903")).click()
+    expect(page.locator("#detalle")).to_have_text("Caso 903")
+    expect(page.locator(".stamp-drop")).to_have_count(0, timeout=300)
+    page.wait_for_timeout(1200)  # al terminar la animación se recarga la cola
+    expect(page.locator("#detalle")).to_have_text("Caso 903")
+
+
+def test_si_otra_persona_la_tomo_el_tablero_se_actualiza(page: Page, api):
+    tomada = []
+
+    def tomar(route) -> None:
+        tomada.append(1)
+        route.fulfill(status=409, json={"detail": "Otra persona acaba de cambiar esta solicitud."})
+
+    libre = dict(status="auto_approved")
+    api(r"/api/requests\?", lambda r: [ticket(901, **libre, **(dict(work_state="en_curso", assignee="Luis") if tomada else {}))])
+    api(r"/api/requests/901/work", tomar)
+    page.goto(f"{BASE}/tablero")
+    page.get_by_label("Tu nombre").fill("Bea")
+    page.get_by_role("button", name="Tomar").click()
+    expect(page.get_by_role("alert")).to_contain_text("Otra persona")
+    expect(page.locator(".col-en_curso")).to_contain_text("A cargo de Luis")
+
+
+def test_cerrar_los_avisos_con_su_boton_los_da_por_vistos(page: Page, api):
+    aviso = {"id": 5000, "request_id": 1, "at": "2026-01-01T10:00:00", "kind": "triage", "message": "Aviso de prueba", "payload": {},
+             "signature": None, "delivery": "simulado"}
+    api(r"/api/notifications", lambda r: [aviso])
+    page.goto(BASE)
+    boton = page.get_by_role("button", name=re.compile("^Avisos"))
+    expect(boton).to_contain_text("1 nuevos")
+    boton.click()
+    expect(page.get_by_text("Aviso de prueba")).to_be_visible()
+    boton.click()
+    expect(boton).to_have_text("Avisos")

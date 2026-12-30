@@ -99,9 +99,9 @@ function eventText(e: RequestEvent): string {
   return `${e.actor} ${d.corrected ? "corrigió" : "confirmó"}: ${label(CATEGORY_LABEL, String(d.category))} · prioridad ${d.priority}`;
 }
 
-/** Historial de la solicitud, del más antiguo al más reciente. */
-export function Timeline({ id }: { id: number }) {
-  const events = useLoad(() => api.events(id), [id]);
+/** Historial de la solicitud, del más antiguo al más reciente. Se vuelve a pedir cuando cambia `refresh`. */
+export function Timeline({ id, refresh }: { id: number; refresh?: unknown }) {
+  const events = useLoad(() => api.events(id), [id, refresh]);
   if (events.error) return <ErrorNote message={events.error} />;
   if (!events.data) return <p className="muted">Cargando historial…</p>;
   return (

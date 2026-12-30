@@ -198,11 +198,11 @@ El reporte incluye exactitud de categoría y prioridad, matriz de confusión y l
 | Qué | Cómo | Resultado (2026-11-21, local) |
 |---|---|---|
 | Unitarias e integración de la API (modo demo, migraciones 0001-0005, avisos firmados, plazos, tablero) | `pytest` en `backend/` | 51 pasan (2026-12-29) |
-| E2E en navegador | `uv run --with pytest --with playwright pytest e2e` | 5 pasan |
+| E2E en navegador | `uv run --with pytest --with playwright pytest e2e` | 10 pasan (2026-12-29) |
 | Linter | `ruff check` | sin hallazgos |
 | Compilación del panel | `npm run build` (incluye `tsc`) | sin errores |
 
-Las E2E envían solicitudes reales, comprueban la rama que toman, corrigen una desde la cola de revisión, verifican que la corrección aparece en el detalle y que «Prueba tu solicitud» sella sin guardar. En local corren con Edge contra `uvicorn` (`BASE_URL`, `BROWSER_CHANNEL=msedge`); en CI, contra el contenedor. La interfaz se revisa además con Playwright en escritorio, 390 px, sin JS y con `prefers-reduced-motion`. GitHub Actions ejecuta todo en cada push.
+Las E2E envían solicitudes reales, comprueban la rama que toman, corrigen una desde la cola de revisión, verifican que la corrección aparece en el detalle y que «Prueba tu solicitud» sella sin guardar. Cinco sustituyen respuestas de la API para provocar carreras y conflictos entre personas. En local corren con Edge contra `uvicorn` (`BASE_URL`, `BROWSER_CHANNEL=msedge`); en CI, contra el contenedor. La interfaz se revisa además con Playwright en escritorio, 390 px, sin JS y con `prefers-reduced-motion`. GitHub Actions ejecuta todo en cada push.
 
 ## Estructura
 

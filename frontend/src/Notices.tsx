@@ -15,18 +15,19 @@ export default function Notices({ refresh, demo }: { refresh: unknown; demo: boo
 
   useEffect(() => {
     if (!open) return;
-    const top = items[0]?.id ?? 0;
-    localStorage.setItem(SEEN, String(top));
+    const top = list.data ? (list.data[0]?.id ?? 0) : null; // null: aún no han cargado, no se da nada por visto
+    if (top !== null) localStorage.setItem(SEEN, String(top));
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setSeen(top);
-      }
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
     };
     addEventListener("keydown", close);
     addEventListener("pointerdown", close);
-    return () => (removeEventListener("keydown", close), removeEventListener("pointerdown", close));
-  }, [open, items]);
+    return () => {
+      removeEventListener("keydown", close);
+      removeEventListener("pointerdown", close);
+      if (top !== null) setSeen(top); // vistos al cerrar, también con el propio botón
+    };
+  }, [open, list.data]);
 
   return (
     <div className="notices" ref={box}>

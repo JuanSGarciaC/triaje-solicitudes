@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppConfig, Desk, EvalReport, Metrics, NewRequest, Notice, Preview, RequestEvent, RequestItem, ReviewPayload, Status } from "./types";
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -34,16 +34,23 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const sent = useRef(0);
+  const applied = useRef(0);
+
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(() => {
+    const n = ++sent.current;
+    // Una respuesta lenta no pisa la de una petición posterior: nada la corregiría después.
+    const settle = (apply: () => void) => {
+      if (n < applied.current) return;
+      applied.current = n;
+      apply();
+    };
     setLoading(true);
     fn()
-      .then((d) => {
-        setData(d);
-        setError(null);
-      })
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((d) => settle(() => (setData(d), setError(null))))
+      .catch((e: Error) => settle(() => setError(e.message)))
+      .finally(() => n === sent.current && setLoading(false));
   }, deps);
 
   useEffect(run, [run]);
