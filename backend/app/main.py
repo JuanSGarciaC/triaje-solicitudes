@@ -8,7 +8,7 @@ from fastapi import Request as HttpRequest
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -56,6 +56,20 @@ def triage_message(item: Request) -> str:
     return f"N.º {item.id:04d} espera revisión de una persona ({reasons})."
 
 
+def announce_saved(db: Session, item: Request, kind: str, message: str) -> None:
+    """Confirma el cambio y después avisa: el receptor puede tardar segundos y SQLite solo admite un escritor."""
+    db.commit()
+    notify(item, kind, message)
+    db.commit()
+
+
+def claim(db: Session, item: Request, column, before: str, after: str, detail: str) -> None:
+    """Cambia el estado solo si sigue siendo el que se leyó. Si otra persona llegó antes, 409: no se pisa su decisión."""
+    if not db.execute(update(Request).where(Request.id == item.id, column == before).values({column: after})).rowcount:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=detail)
+
+
 def store(
     db: Session, subject: str, body: str, requester: str, key: str | None = None, result: Classification | None = None,
     announce: bool = True,
@@ -69,9 +83,10 @@ def store(
         db.flush()
         db.add(IdempotencyKey(key=key, request_id=item.id))
     if announce:
-        db.flush()  # antes del aviso: si la clave ya existe falla aquí y no sale un aviso de algo que no se guarda
-        notify(item, "triage", triage_message(item))
-    db.commit()
+        db.flush()  # el aviso lleva el id; si la clave ya existe falla antes de avisar de algo que no se guarda
+        announce_saved(db, item, "triage", triage_message(item))
+    else:
+        db.commit()
     db.refresh(item)
     return item
 
@@ -291,18 +306,17 @@ def review_request(request_id: int, payload: ReviewIn, db: Session = Depends(get
         raise HTTPException(status_code=404, detail="La solicitud no existe.")
     if item.status != "needs_review":
         raise HTTPException(status_code=409, detail="Esta solicitud no está pendiente de revisión.")
+    claim(db, item, Request.status, "needs_review", "reviewed", "Otra persona ya revisó esta solicitud.")
     item.final_category = payload.category
     item.final_priority = payload.priority
     # En la demo no se guarda texto libre de visitantes.
     item.reviewer = VISITOR if settings.demo_mode else payload.reviewer
     item.review_note = None if settings.demo_mode else payload.note
     item.reviewed_at = datetime.now(timezone.utc)
-    item.status = "reviewed"
     corrected = (item.final_category, item.final_priority) != (item.pred_category, item.pred_priority)
     item.log("reviewed", item.reviewer, category=item.final_category, priority=item.final_priority, corrected=corrected)
     change = "la corrigió" if corrected else "la confirmó"
-    notify(item, "reviewed", f"N.º {item.id:04d}: {item.reviewer} {change} (prioridad {item.final_priority}); pasa a {item.team}.")
-    db.commit()
+    announce_saved(db, item, "reviewed", f"N.º {item.id:04d}: {item.reviewer} {change} (prioridad {item.final_priority}); pasa a {item.team}.")
     db.refresh(item)
     return item
 
@@ -329,9 +343,11 @@ def reclassify_request(request_id: int, db: Session = Depends(get_db)):
     if item.status != "needs_review":
         raise HTTPException(status_code=409, detail="Solo se reclasifican solicitudes pendientes de revisión.")
     classifier = get_classifier()
-    apply(item, classifier.classify(item.subject, item.body), classifier.version)
-    notify(item, "reclassified", "Reclasificada. " + triage_message(item))
-    db.commit()
+    result = classifier.classify(item.subject, item.body)
+    # El modelo puede tardar medio minuto: si alguien la revisó mientras tanto, su decisión manda.
+    claim(db, item, Request.status, "needs_review", "needs_review", "Alguien la revisó mientras se reclasificaba.")
+    apply(item, result, classifier.version)
+    announce_saved(db, item, "reclassified", "Reclasificada. " + triage_message(item))
     db.refresh(item)
     return item
 
@@ -349,15 +365,14 @@ def work_request(request_id: int, payload: WorkIn, db: Session = Depends(get_db)
     before, after = allowed[payload.action]
     if item.work_state != before:
         raise HTTPException(status_code=409, detail=f"Está «{item.work_state}», no se puede {'tomar' if payload.action == 'take' else 'resolver'}.")
-    item.work_state = after
+    claim(db, item, Request.work_state, before, after, "Otra persona acaba de cambiar esta solicitud.")
     if payload.action == "take":
         item.assignee = actor
     else:
         item.resolved_at = datetime.now(timezone.utc)
     item.log("work", actor, before=before, after=after, team=item.team)
     text = f"la atiende {actor} ({item.team})" if after == "en_curso" else f"resuelta por {actor}"
-    notify(item, after, f"N.º {item.id:04d} {'en curso: ' + text if after == 'en_curso' else text}.")
-    db.commit()
+    announce_saved(db, item, after, f"N.º {item.id:04d} {'en curso: ' + text if after == 'en_curso' else text}.")
     db.refresh(item)
     return item
 
@@ -430,6 +445,11 @@ def desk(db: Session = Depends(get_db)):
     )
 
 
+def plain_cell(text: str) -> str:
+    """El asunto y el cuerpo los escribe cualquiera: Excel ejecutaría como fórmula lo que empiece por estos signos."""
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else text
+
+
 @app.get("/api/reviews.csv", response_class=PlainTextResponse)
 def reviews_csv(db: Session = Depends(get_db)):
     """Las revisiones humanas como casos etiquetados, con las columnas de eval/eval_set.csv: sirven para
@@ -441,7 +461,7 @@ def reviews_csv(db: Session = Depends(get_db)):
     w = csv.writer(out)
     w.writerow(["subject", "body", "expected_category", "expected_priority", "predicted_category", "predicted_priority", "corrected"])
     for r in db.scalars(select(Request).where(Request.status == "reviewed").order_by(Request.id)):
-        w.writerow([r.subject, r.body, r.final_category, r.final_priority, r.pred_category, r.pred_priority, int(corrected(r))])
+        w.writerow([plain_cell(r.subject), plain_cell(r.body), r.final_category, r.final_priority, r.pred_category, r.pred_priority, int(corrected(r))])
     return PlainTextResponse(
         out.getvalue(), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="revisiones-como-casos.csv"'},

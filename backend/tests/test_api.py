@@ -196,6 +196,95 @@ def test_tablero_de_la_mesa_y_csv(client):
     assert lines[0].startswith("subject,body,expected_category,expected_priority") and any("Caído" in x for x in lines)
 
 
+def test_csv_no_deja_formulas_de_quien_pide_ayuda(client):
+    import csv
+
+    formula = '=HYPERLINK("http://malo.example";"Ver")'
+    r = client.post("/api/requests", json={"subject": formula, "body": "+producción caída para todos", "requester": "Ana"}).json()
+    client.post(f"/api/requests/{r['id']}/review", json={"category": "software", "priority": "media", "reviewer": "Bea"})
+    rows = list(csv.DictReader(client.get("/api/reviews.csv").text.splitlines()))
+    assert (rows[-1]["subject"], rows[-1]["body"]) == ("'" + formula, "'+producción caída para todos")
+
+
+def _pendiente(client) -> dict:
+    return client.post("/api/requests", json={"subject": "Caído", "body": "Producción caída para todos, urgente.", "requester": "Ana"}).json()
+
+
+def test_reclasificar_no_pisa_una_revision_hecha_mientras_tanto(client, monkeypatch):
+    from app import main
+
+    r = _pendiente(client)
+    real = main.get_classifier()
+
+    class Lento:
+        version = real.version
+
+        def classify(self, subject, body):  # mientras el modelo responde, una persona la revisa
+            review = {"category": "hardware", "priority": "baja", "reviewer": "Bea"}
+            assert client.post(f"/api/requests/{r['id']}/review", json=review).status_code == 200
+            return real.classify(subject, body)
+
+    monkeypatch.setattr(main, "get_classifier", lambda: Lento())
+    assert client.post(f"/api/requests/{r['id']}/reclassify").status_code == 409
+    monkeypatch.setattr(main, "get_classifier", lambda: real)
+    now = client.get(f"/api/requests/{r['id']}").json()
+    assert (now["status"], now["final_category"], now["reviewer"]) == ("reviewed", "hardware", "Bea")
+
+
+def test_dos_personas_a_la_vez_gana_la_primera(client):
+    """Las dos leyeron la solicitud antes de que ninguna guardara: la segunda recibe 409."""
+    import pytest
+    from fastapi import HTTPException
+
+    from app import main
+    from app.schemas import ReviewIn, WorkIn
+
+    rid = _pendiente(client)["id"]
+    review = lambda who: ReviewIn(category="software", priority="media", reviewer=who)  # noqa: E731
+    with main.SessionLocal() as uno, main.SessionLocal() as dos:
+        vista = dos.get(main.Request, rid)
+        assert vista.status == "needs_review"
+        main.review_request(rid, review("Bea"), uno)
+        with pytest.raises(HTTPException) as e:
+            main.review_request(rid, review("Luis"), dos)
+        assert e.value.status_code == 409
+    with main.SessionLocal() as uno, main.SessionLocal() as dos:
+        vista = dos.get(main.Request, rid)
+        assert vista.work_state == "abierta"
+        main.work_request(rid, WorkIn(action="take", actor="Bea"), uno)
+        with pytest.raises(HTTPException) as e:
+            main.work_request(rid, WorkIn(action="take", actor="Luis"), dos)
+        assert e.value.status_code == 409
+    now = client.get(f"/api/requests/{rid}").json()
+    assert (now["reviewer"], now["assignee"]) == ("Bea", "Bea")
+
+
+def test_un_receptor_lento_no_bloquea_la_base(client, monkeypatch):
+    """Mientras se envía el aviso, otra petición tiene que poder escribir."""
+    import httpx
+    from sqlalchemy import create_engine, text
+
+    from app.config import settings
+
+    escrituras = []
+
+    def fake_post(url, content, headers, timeout):
+        otra = create_engine(settings.database_url, connect_args={"timeout": 0})
+        with otra.begin() as conn:
+            conn.execute(text("UPDATE requests SET assignee = assignee"))
+        otra.dispose()
+        escrituras.append(url)
+        return httpx.Response(202)
+
+    monkeypatch.setattr(settings, "notify_url", "http://receptor.local/avisos")
+    monkeypatch.setattr(httpx, "post", fake_post)
+    r = _pendiente(client)
+    client.post(f"/api/requests/{r['id']}/review", json={"category": "software", "priority": "media", "reviewer": "Bea"})
+    client.post(f"/api/requests/{r['id']}/work", json={"action": "take", "actor": "Bea"})
+    assert len(escrituras) == 3
+    assert [n["delivery"] for n in client.get("/api/notifications?limit=3").json()] == ["enviado"] * 3
+
+
 def test_avisos_simulados_y_enviados_con_firma(client, monkeypatch):
     import hashlib
     import hmac
