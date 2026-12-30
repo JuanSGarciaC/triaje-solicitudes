@@ -16,6 +16,7 @@ from .classifier import CATEGORIES, PRIORITIES, Classification, MockClassifier, 
 from .config import settings
 from .database import SessionLocal, get_db, migrate
 from .demo import ALLOWED, EXAMPLES, SEED, VISITOR, RateLimiter, client_ip, load_labeled
+from .limits import LimitBody
 from .models import IdempotencyKey, Notification, Request, RequestEvent, sla_hours, team_routes
 from .notify import notify
 from .policy import policy_reasons
@@ -172,6 +173,7 @@ def demo_guard(request: HttpRequest) -> None:
 
 
 app = FastAPI(title="Triaje de solicitudes", version="1.0.0", lifespan=lifespan)
+app.add_middleware(LimitBody, max_bytes=64_000)  # la solicitud más larga válida ocupa unos 52 KB con todo escapado
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
